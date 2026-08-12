@@ -1,0 +1,54 @@
+name: Publicar kit
+
+# Se dispara al empujar una etiqueta de versión:
+#   git tag v2.0.0 && git push --tags
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  publicar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: La etiqueta debe coincidir con VERSION
+        run: |
+          ETIQUETA="${GITHUB_REF_NAME#v}"
+          ARCHIVO=$(tr -d ' \n' < mucino_kit/VERSION)
+          if [ "$ETIQUETA" != "$ARCHIVO" ]; then
+            echo "La etiqueta es $ETIQUETA pero mucino_kit/VERSION dice $ARCHIVO"
+            exit 1
+          fi
+          echo "Versión $ARCHIVO"
+
+      - name: El kit debe generar documentos que cumplan el manual
+        run: |
+          pip install --quiet reportlab matplotlib pdfplumber pypdf
+          cd mucino_kit
+          sed -i 's#/mnt/user-data/outputs#/tmp#' ejemplo.py prueba.py
+          python3 ejemplo.py
+          python3 prueba.py
+          git checkout ejemplo.py prueba.py
+
+      - name: Empaquetar
+        run: ./empaquetar.sh
+
+      - name: Publicar release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Funciona igual si la etiqueta se empujó desde git (no existe el
+          # release todavía) o si se creó desde la web de GitHub (ya existe).
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "El release ya existe; adjunto el ZIP."
+            gh release upload "$GITHUB_REF_NAME" mucino_kit.zip --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" mucino_kit.zip \
+              --title "Kit de identidad $GITHUB_REF_NAME" \
+              --notes "Consulta CHANGELOG.md para el detalle de los cambios."
+          fi
